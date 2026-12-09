@@ -64,6 +64,12 @@ Images are published to Docker Hub as `lifted/talib`:
 
 A pre-release tag such as `v1.2.0-rc.1` only publishes `1.2.0-rc.1`. It does not move `X.Y` or `latest`.
 
+A release never moves a tag backwards, and a published version is never rebuilt:
+
+- A patch for an older line, such as `v1.1.3` after `v1.2.0`, moves `1.1` but leaves `latest` alone.
+- Running the workflow again for a release that is already published builds nothing. It only points `X.Y` and `latest` back at that release if no newer release exists.
+- Running it again for an older commit of `main` republishes that commit's SHA tag and leaves `edge` alone.
+
 ## Cutting a release
 
 1. On a branch, bump the version in all three manifests and the lockfile:

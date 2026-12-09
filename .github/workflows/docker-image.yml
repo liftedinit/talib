@@ -11,6 +11,12 @@ on:
       - "v[0-9]+.[0-9]+.[0-9]+*"
   pull_request:
 
+# Releases run one at a time, so each one sees what the previous one published.
+# Other runs are not grouped.
+concurrency:
+  group: ${{ github.ref_type == 'tag' && 'release' || github.run_id }}
+  cancel-in-progress: false
+
 env:
   IMAGE: lifted/talib
 
@@ -57,32 +63,47 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Compute image tags and labels
+      # main:           the full commit SHA, and edge if it is still the tip
+      # vX.Y.Z:         X.Y.Z, plus X.Y and latest unless a newer release exists
+      # vX.Y.Z-suffix:  X.Y.Z-suffix only
+      # A version that is already published is never rebuilt.
+      - name: Plan image tags
+        id: plan
+        run: .github/scripts/plan-image-tags.sh
+
+      - name: Compute image labels
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
-          # main:           edge and the full commit SHA
-          # vX.Y.Z:         X.Y.Z, X.Y and latest
-          # vX.Y.Z-suffix:  X.Y.Z-suffix only
-          tags: |
-            type=edge,branch=main
-            type=sha,format=long,prefix=,enable=${{ github.ref == 'refs/heads/main' }}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=ref,event=pr
+          # Only the labels are used; the tags come from the plan above.
+          flavor: latest=false
+          tags: type=raw,value=${{ steps.plan.outputs.version }}
 
       - name: Build and push
+        if: steps.plan.outputs.build == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ${{ steps.plan.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           # Vite bakes this into the client bundle. The fallback matches the
           # Dockerfile default.
           build-args: |
             VITE_MFX_NEIGHBORHOOD_ID=${{ vars.VITE_MFX_NEIGHBORHOOD_ID || '1' }}
+
+      # Reached when a release is run again: the version exists, so only make
+      # sure the aliases it still owns point at it.
+      - name: Repair aliases
+        if: steps.plan.outputs.retag != ''
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          RETAG: ${{ steps.plan.outputs.retag }}
+        run: |
+          for alias in $RETAG; do
+            docker buildx imagetools create --tag "$IMAGE:$alias" "$IMAGE:$VERSION"
+          done
 
   release:
     name: Publish GitHub release
@@ -99,6 +120,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::notice::Release $TAG already exists; nothing to do"
+            exit 0
+          fi
           flags=(--generate-notes --verify-tag)
           if [[ "$TAG" == *-* ]]; then
             flags+=(--prerelease)

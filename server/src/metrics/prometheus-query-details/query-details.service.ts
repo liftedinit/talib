@@ -6,6 +6,7 @@ import { PrometheusQuery } from "../../database/entities/prometheus-query.entity
 import { PrometheusConfigService } from "../../config/prometheus/configuration.service";
 import { Metric } from "../../database/entities/metric.entity";
 import { Repository } from "typeorm";
+import { addLabelMatchers, LabelMatcher } from "../../utils/promql";
 
 @Injectable()
 export class PrometheusQueryDetailsService {
@@ -163,20 +164,22 @@ export class PrometheusQueryDetailsService {
     timestamp: number,
     intervalMs: number,
     maxDataPoints: number,
-    injectLabels?: { label: string; value: string }[]
+    injectLabels?: LabelMatcher[],
   ): Promise<any> {
     const getPrometheusQuery = await this.getPrometheusQuery(name);
     const from = timestamp - 300000;
     const to = timestamp;
     const latestMetric = await this.getLatestMetric(name);
 
-    // if injectLabel is defined, inject it into the query
-    if (injectLabels) {
-      const labels = injectLabels.map(item => `${item.label}="${item.value}"`).join(", ");
-      getPrometheusQuery.query = getPrometheusQuery.query.replace(
-        /}/,
-        `, ${labels}}`
-      );
+    // Narrow the stored query with extra label matchers, if any were given.
+    let query = getPrometheusQuery.query;
+    if (injectLabels?.length) {
+      query = addLabelMatchers(query, injectLabels);
+      if (query === getPrometheusQuery.query) {
+        this.logger.warn(
+          `Query ${name} has no label selector; running it without the requested label filter`,
+        );
+      }
     }
 
     return await lastValueFrom(
@@ -184,7 +187,7 @@ export class PrometheusQueryDetailsService {
         .post(
           this.prometheusConfig.remoteApiUrl,
           this.constructGrafanaQuery(
-            getPrometheusQuery.query,
+            query,
             from.toString(),
             to.toString(),
             intervalMs,

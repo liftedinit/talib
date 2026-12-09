@@ -16,32 +16,72 @@ export function escapeLabelValue(value: string): string {
 }
 
 /**
- * Find the first label selector (`{...}`) in a PromQL expression, ignoring
- * braces inside string literals. Returns the indexes of its braces, or null
- * if the expression has no selector.
+ * Return the index of the quote that closes the string literal starting at
+ * `start`, or -1 if the string is not terminated.
  */
-function findFirstSelector(
-  query: string,
-): { open: number; close: number } | null {
-  let quote: string | null = null;
+function endOfString(query: string, start: number): number {
+  const quote = query[start];
+
+  for (let i = start + 1; i < query.length; i++) {
+    // Backtick strings are raw: they have no escape sequences.
+    if (query[i] === "\\" && quote !== "`") {
+      i++;
+    } else if (query[i] === quote) {
+      return i;
+    }
+  }
+
+  return -1;
+}
+
+interface InsertionPoint {
+  // Where new matchers go: right after the last matcher of the selector, so
+  // that any whitespace or comment before the closing brace stays after them.
+  index: number;
+  // Whether a comma is needed between the existing matchers and the new ones.
+  needsSeparator: boolean;
+}
+
+/**
+ * Find where matchers can be added to the first label selector (`{...}`) of
+ * a PromQL expression. String literals and `#` line comments are skipped, so
+ * braces and quotes inside them are not mistaken for syntax. Returns null if
+ * the expression has no complete selector.
+ */
+function findInsertionPoint(query: string): InsertionPoint | null {
   let open = -1;
+  // Index of the last character inside the selector that is neither
+  // whitespace nor part of a comment.
+  let last = -1;
 
   for (let i = 0; i < query.length; i++) {
     const c = query[i];
 
-    if (quote !== null) {
-      // Backtick strings are raw: they have no escape sequences.
-      if (c === "\\" && quote !== "`") {
-        i++;
-      } else if (c === quote) {
-        quote = null;
+    if (c === "#") {
+      const endOfLine = query.indexOf("\n", i);
+      if (endOfLine === -1) {
+        return null;
       }
+      i = endOfLine;
     } else if (c === '"' || c === "'" || c === "`") {
-      quote = c;
-    } else if (c === "{" && open === -1) {
-      open = i;
-    } else if (c === "}" && open !== -1) {
-      return { open, close: i };
+      i = endOfString(query, i);
+      if (i === -1) {
+        return null;
+      }
+      if (open !== -1) {
+        last = i;
+      }
+    } else if (open === -1) {
+      if (c === "{") {
+        open = i;
+      }
+    } else if (c === "}") {
+      return {
+        index: (last === -1 ? open : last) + 1,
+        needsSeparator: last !== -1 && query[last] !== ",",
+      };
+    } else if (!/\s/.test(c)) {
+      last = i;
     }
   }
 
@@ -70,8 +110,8 @@ export function addLabelMatchers(
     }
   }
 
-  const selector = findFirstSelector(query);
-  if (selector === null) {
+  const point = findInsertionPoint(query);
+  if (point === null) {
     return query;
   }
 
@@ -79,16 +119,10 @@ export function addLabelMatchers(
     .map(({ label, value }) => `${label}="${escapeLabelValue(value)}"`)
     .join(", ");
 
-  // An empty selector, or one that already ends with a comma, must not get
-  // another separator.
-  const existing = query.slice(selector.open + 1, selector.close).trimEnd();
-  const separator = existing === "" || existing.endsWith(",") ? "" : ", ";
-
   return (
-    query.slice(0, selector.open + 1) +
-    existing +
-    separator +
+    query.slice(0, point.index) +
+    (point.needsSeparator ? ", " : "") +
     added +
-    query.slice(selector.close)
+    query.slice(point.index)
   );
 }

@@ -36,12 +36,55 @@ describe("addLabelMatchers", () => {
 
   it("fills an empty selector without a leading comma", () => {
     expect(addLabelMatchers("up{}", instance("a"))).toBe('up{instance="a"}');
-    expect(addLabelMatchers("up{ }", instance("a"))).toBe('up{instance="a"}');
+    expect(addLabelMatchers("up{ }", instance("a"))).toBe('up{instance="a" }');
   });
 
   it("does not double a trailing comma", () => {
     expect(addLabelMatchers('up{job="node",}', instance("a"))).toBe(
       'up{job="node",instance="a"}',
+    );
+    expect(addLabelMatchers('up{job="node", }', instance("a"))).toBe(
+      'up{job="node",instance="a" }',
+    );
+  });
+
+  it("skips comments before the selector", () => {
+    // The apostrophe must not be read as the start of a string.
+    expect(
+      addLabelMatchers('# don\'t aggregate\nup{job="node"}', instance("x")),
+    ).toBe('# don\'t aggregate\nup{job="node", instance="x"}');
+    expect(
+      addLabelMatchers('# {not a selector}\nup{job="node"}', instance("x")),
+    ).toBe('# {not a selector}\nup{job="node", instance="x"}');
+  });
+
+  it("keeps a comment inside the selector on its own line", () => {
+    expect(addLabelMatchers('up{job="node" # comment\n}', instance("x"))).toBe(
+      'up{job="node", instance="x" # comment\n}',
+    );
+    expect(
+      addLabelMatchers('up{job="node", # it\'s } here\n}', instance("x")),
+    ).toBe('up{job="node",instance="x" # it\'s } here\n}');
+    expect(addLabelMatchers("up{ # none yet\n}", instance("x"))).toBe(
+      'up{instance="x" # none yet\n}',
+    );
+  });
+
+  it("handles a trailing comment without a newline", () => {
+    expect(addLabelMatchers('up{job="node"} # it\'s', instance("x"))).toBe(
+      'up{job="node", instance="x"} # it\'s',
+    );
+  });
+
+  it("does not treat # inside a string as a comment", () => {
+    expect(addLabelMatchers('up{path="a#b"}', instance("x"))).toBe(
+      'up{path="a#b", instance="x"}',
+    );
+  });
+
+  it("leaves a query with an unterminated string unchanged", () => {
+    expect(addLabelMatchers('up{job="node}', instance("x"))).toBe(
+      'up{job="node}',
     );
   });
 

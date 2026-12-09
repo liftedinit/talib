@@ -35,3 +35,13 @@ Then, use the token to make the update request:
 $ curl http://localhost:3000/api/v1/neighborhoods -X PUT -H "Authorization: Bearer $TALIB_TOKEN" -H "Content-Type: application/json" -d '{"name": "Manifest QA Neighborhood", "description": "The Ledger QA neighborhood of the Manifest network.", "url": "https://qa-api.liftedinit.tech"}'
 {"id":4,"address":"mae6o6amfv5upukm4n42rnnz4vicewllq3nx2k3yprhr3vny33","url":"https://qa-api.liftedinit.tech/","name":"Manifest QA Neighborhood","description":null}⏎
 ```
+
+The manual scheduler triggers are GET requests, but they require the same token:
+
+```bash
+$ curl -H "Authorization: Bearer $TALIB_TOKEN" http://localhost:3000/api/v1/scheduler/run
+$ curl -H "Authorization: Bearer $TALIB_TOKEN" http://localhost:3000/api/v1/metricsScheduler/run
+$ curl -H "Authorization: Bearer $TALIB_TOKEN" http://localhost:3000/api/v1/geoScheduler/run
+```
+
+Without a valid token they answer `401 Unauthorized`. The scheduled runs configured through `SCHEDULER_CRON`, `METRICS_SCHEDULER_CRON` and `GEO_SCHEDULER_CRON` happen inside the server and do not use these endpoints.

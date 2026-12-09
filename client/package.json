@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@liftedinit/ui": "github:liftedinit/lifted-ui#129fb1a2a502a61ba3259faf502f98777e32f9ae",
+    "@liftedinit/ui": "github:liftedinit/lifted-ui#a3d98d278d3a0b9be9331c91497670770923261f",
     "@tanstack/react-query": "4.42.0",
     "apexcharts": "4.7.0",
     "localforage": "1.10.0",
@@ -13,8 +13,8 @@
     "react-apexcharts": "1.9.0",
     "react-dom": "18.3.1",
     "react-icons": "4.12.0",
-    "react-router": "6.30.3",
-    "react-router-dom": "6.30.3",
+    "react-router": "7.18.7",
+    "react-router-dom": "7.18.7",
     "react-scroll": "1.9.3",
     "react-simple-maps": "3.0.0",
     "typescript": "5.9.3"
@@ -30,13 +30,12 @@
     "@types/react-scroll": "1.8.10",
     "@types/react-simple-maps": "3.0.6",
     "@vitejs/plugin-react": "4.7.0",
-    "@vitest/coverage-v8": "3.2.4",
-    "eslint-config-react-app": "7.0.1",
+    "@vitest/coverage-v8": "4.1.12",
     "jsdom": "29.1.1",
-    "vite": "6.4.2",
+    "vite": "6.4.6",
     "vite-plugin-node-polyfills": "0.28.0",
     "vite-tsconfig-paths": "5.1.4",
-    "vitest": "3.2.4"
+    "vitest": "4.1.12"
   },
   "scripts": {
     "start:dev": "vite build --watch",
@@ -45,12 +44,6 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest"
-  },
-  "eslintConfig": {
-    "extends": [
-      "react-app",
-      "react-app/jest"
-    ]
   },
   "browserslist": {
     "production": [

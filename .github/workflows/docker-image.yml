@@ -16,6 +16,10 @@ on:
 concurrency:
   group: ${{ github.ref_type == 'tag' && 'release' || github.run_id }}
   cancel-in-progress: false
+  # Keep every waiting release. By default only one run may wait in a group,
+  # and a newer one would cancel it. The order they then run in does not
+  # matter: each one checks the registry before it moves an alias.
+  queue: max
 
 env:
   IMAGE: lifted/talib

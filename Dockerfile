@@ -1,5 +1,6 @@
-# Use Node.js 20 LTS as the base image (required for NestJS 11)
-FROM node:20-alpine
+# Use Node.js 24 LTS as the base image. Node 26 is not usable yet: cbor 8.1.0
+# (through nofilter 3.1.0) encodes every value to a single byte there.
+FROM node:24-alpine
 
 # Set the working directory in the container to /app
 WORKDIR /app

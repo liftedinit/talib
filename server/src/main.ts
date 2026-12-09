@@ -3,6 +3,7 @@ import { NestFactory } from "@nestjs/core";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { AppModule } from "./app.module";
 import { AppConfigService } from "./config/app/configuration.service";
+import { packageVersion } from "./utils/version";
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
@@ -28,7 +29,7 @@ async function bootstrap() {
   const config = new DocumentBuilder()
     .setTitle(appConfig.name)
     .setDescription("MANY Protocol Explorer API")
-    .setVersion("0.1")
+    .setVersion(packageVersion())
     .build();
   const document = SwaggerModule.createDocument(app, config);
   SwaggerModule.setup("api", app, document);

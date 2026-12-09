@@ -45,3 +45,41 @@ $ curl -H "Authorization: Bearer $TALIB_TOKEN" http://localhost:3000/api/v1/geoS
 ```
 
 Without a valid token they answer `401 Unauthorized`. The scheduled runs configured through `SCHEDULER_CRON`, `METRICS_SCHEDULER_CRON` and `GEO_SCHEDULER_CRON` happen inside the server and do not use these endpoints.
+
+# Releases
+
+Talib follows [semantic versioning](https://semver.org). The version is recorded in the three `package.json` files, and a release is a git tag `vX.Y.Z` on `main`.
+
+## Docker images
+
+Images are published to Docker Hub as `lifted/talib`:
+
+| Tag | Published from | Meaning |
+|---|---|---|
+| `X.Y.Z` | tag `vX.Y.Z` | One specific release. Never moves. |
+| `X.Y` | tag `vX.Y.Z` | The newest patch release of `X.Y`. |
+| `latest` | tag `vX.Y.Z` | The newest release. |
+| `edge` | every merge to `main` | The current state of `main`, released or not. |
+| full commit SHA | every merge to `main` | One specific commit of `main`. |
+
+A pre-release tag such as `v1.2.0-rc.1` only publishes `1.2.0-rc.1`. It does not move `X.Y` or `latest`.
+
+## Cutting a release
+
+1. On a branch, bump the version in all three manifests and the lockfile:
+
+   ```bash
+   $ npm version <patch|minor|major> --workspaces --include-workspace-root --no-git-tag-version
+   ```
+
+2. Open a pull request titled `chore(release): vX.Y.Z` and merge it.
+
+3. Tag the merge commit on `main` and push the tag:
+
+   ```bash
+   $ git switch main && git pull
+   $ git tag -a vX.Y.Z -m "vX.Y.Z"
+   $ git push origin vX.Y.Z
+   ```
+
+The tag starts the `Build and push Docker image` workflow. It checks that the tag matches the version in the manifests and points to a commit on `main`, publishes the images, and creates a GitHub release with generated notes. Pull requests labelled `dependencies` are listed separately in those notes.

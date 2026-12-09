@@ -1,8 +1,12 @@
 import { Controller, Get, Logger } from "@nestjs/common";
 import { ApiExcludeController, ApiResponse } from "@nestjs/swagger";
 import { oneLine } from "common-tags";
+import { AuthRequired } from "../../utils/decorators";
 import { GeoSchedulerService } from "./geo-scheduler.service";
 
+// Triggering a run is an admin action: require a Bearer JWT even though this
+// is a GET (the global AuthGuard lets unauthenticated GETs through otherwise).
+@AuthRequired()
 @ApiExcludeController()
 @Controller("geoScheduler")
 export class GeoSchedulerController {

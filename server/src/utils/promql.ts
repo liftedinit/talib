@@ -22,12 +22,17 @@ export function escapeLabelValue(value: string): string {
 function endOfString(query: string, start: number): number {
   const quote = query[start];
 
+  // Backtick strings are raw: no escape sequences, and they may span lines.
+  const raw = quote === "`";
+
   for (let i = start + 1; i < query.length; i++) {
-    // Backtick strings are raw: they have no escape sequences.
-    if (query[i] === "\\" && quote !== "`") {
-      i++;
-    } else if (query[i] === quote) {
+    if (query[i] === quote) {
       return i;
+    } else if (!raw && query[i] === "\\") {
+      i++;
+    } else if (!raw && query[i] === "\n") {
+      // Prometheus rejects a line feed inside a quoted string.
+      return -1;
     }
   }
 
@@ -58,11 +63,12 @@ function findInsertionPoint(query: string): InsertionPoint | null {
     const c = query[i];
 
     if (c === "#") {
-      const endOfLine = query.indexOf("\n", i);
-      if (endOfLine === -1) {
+      // Prometheus ends a comment at either a line feed or a carriage return.
+      const length = query.slice(i).search(/[\r\n]/);
+      if (length === -1) {
         return null;
       }
-      i = endOfLine;
+      i += length;
     } else if (c === '"' || c === "'" || c === "`") {
       i = endOfString(query, i);
       if (i === -1) {

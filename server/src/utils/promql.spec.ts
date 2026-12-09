@@ -70,6 +70,18 @@ describe("addLabelMatchers", () => {
     );
   });
 
+  it("ends a comment at a carriage return as well as a line feed", () => {
+    expect(addLabelMatchers('# comment\rup{job="node"}', instance("x"))).toBe(
+      '# comment\rup{job="node", instance="x"}',
+    );
+    expect(addLabelMatchers('# don\'t\r\nup{job="node"}', instance("x"))).toBe(
+      '# don\'t\r\nup{job="node", instance="x"}',
+    );
+    expect(addLabelMatchers('up{job="node" # it\'s\r}', instance("x"))).toBe(
+      'up{job="node", instance="x" # it\'s\r}',
+    );
+  });
+
   it("handles a trailing comment without a newline", () => {
     expect(addLabelMatchers('up{job="node"} # it\'s', instance("x"))).toBe(
       'up{job="node", instance="x"} # it\'s',
@@ -79,6 +91,15 @@ describe("addLabelMatchers", () => {
   it("does not treat # inside a string as a comment", () => {
     expect(addLabelMatchers('up{path="a#b"}', instance("x"))).toBe(
       'up{path="a#b", instance="x"}',
+    );
+  });
+
+  it("allows a raw string to span lines, but not a quoted one", () => {
+    expect(addLabelMatchers("up{path=`a\n}b`}", instance("x"))).toBe(
+      'up{path=`a\n}b`, instance="x"}',
+    );
+    expect(addLabelMatchers('up{path="a\n}b"}', instance("x"))).toBe(
+      'up{path="a\n}b"}',
     );
   });
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the built image with a disposable database and no external network."""
 
+import base64
 import json
 import os
 import re
@@ -9,8 +10,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 POSTGRES = (
@@ -100,7 +99,7 @@ assert(fs.existsSync('/app/client/dist/index.html'));
         created.append(application)
         docker(
             "run", "-d", "--name", application, "--network", network,
-            "--publish", "127.0.0.1::3000", "--read-only",
+            "--read-only",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777",
             "--memory", "768m", "--cpus", "1", "--pids-limit", "128",
@@ -110,24 +109,31 @@ assert(fs.existsSync('/app/client/dist/index.html'));
             "--env", "ADMIN_USERNAME=smoke-admin", "--env", f"ADMIN_PASSWORD={password}",
             "--env", f"JWT_SECRET={secrets.token_urlsafe(48)}", "--env", "APP_DEBUG=false", image,
         )
-        port = json.loads(docker("inspect", application))[0]["NetworkSettings"]["Ports"]["3000/tcp"][0]["HostPort"]
-        base = f"http://127.0.0.1:{port}"
-
         def request(path, expected, method="GET", body=None, token=None):
             headers = {"Content-Type": "application/json"}
             if token:
                 headers["Authorization"] = "Bearer " + token
-            data = None if body is None else json.dumps(body).encode()
-            req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
-            try:
-                response = urllib.request.urlopen(req, timeout=10)
-            except urllib.error.HTTPError as error:
-                response = error
-            with response:
-                content = response.read()
-                if response.status != expected:
-                    raise AssertionError(f"{method} {path}: expected {expected}, got {response.status}")
-                return content
+            # Internal-only Docker networks do not publish host ports. Run the
+            # HTTP client in the application container, without adding tools or
+            # giving either fixture access to an external network.
+            result = docker(
+                "exec", application, "node", "-e", r"""
+const [path, method, headers, body] = JSON.parse(process.argv[1]);
+fetch('http://127.0.0.1:3000' + path, {
+  method, headers, body: body === null ? undefined : JSON.stringify(body),
+  signal: AbortSignal.timeout(10000)
+}).then(async response => {
+  console.log(JSON.stringify({status: response.status,
+    body: Buffer.from(await response.arrayBuffer()).toString('base64')}));
+}).catch(error => { console.error(error.message); process.exitCode = 1; });
+""", json.dumps([path, method, headers, body]), check=False,
+            )
+            if result.returncode:
+                raise OSError(f"Fixture HTTP request failed: {method} {path}")
+            response = json.loads(result.stdout)
+            if response["status"] != expected:
+                raise AssertionError(f"{method} {path}: expected {expected}, got {response['status']}")
+            return base64.b64decode(response["body"])
 
         for _ in range(60):
             try:
@@ -184,14 +190,12 @@ assert(fs.existsSync('/app/client/dist/index.html'));
         created.append(application)
         docker(
             "run", "-d", "--name", application, "--network", network,
-            "--publish", "127.0.0.1::3000", "--read-only", "--user", f"{uid}:{gid}",
+            "--read-only", "--user", f"{uid}:{gid}",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777",
             "--memory", "768m", "--cpus", "1", "--pids-limit", "128",
             "--mount", f"type=bind,src={config},dst=/app/server/.env,readonly", image,
         )
-        port = json.loads(docker("inspect", application))[0]["NetworkSettings"]["Ports"]["3000/tcp"][0]["HostPort"]
-        base = f"http://127.0.0.1:{port}"
         for _ in range(60):
             try:
                 request("/api-json", 200)

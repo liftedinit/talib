@@ -25,7 +25,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY client/package.json ./client/package.json
 COPY server/package.json ./server/package.json
-RUN npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts --no-audit --no-fund \
+# TypeORM's optional ts-node peer is unnecessary for compiled JavaScript.
+RUN npm ci --omit=dev --omit=optional --workspace=server --include-workspace-root=false --ignore-scripts --no-audit --no-fund \
     && mkdir -p server/node_modules
 
 FROM base AS runtime

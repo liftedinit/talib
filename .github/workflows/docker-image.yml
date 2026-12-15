@@ -104,7 +104,7 @@ jobs:
         run: python3 .github/scripts/smoke-image.py talib:runtime-test
 
       - name: Scan runtime image
-        if: steps.plan.outputs.build == 'true'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           mkdir -p "$RUNNER_TEMP/talib-scan"
           docker save talib:runtime-test --output "$RUNNER_TEMP/talib-scan/image.tar"

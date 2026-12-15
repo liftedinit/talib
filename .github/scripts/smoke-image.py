@@ -168,7 +168,14 @@ fetch('http://127.0.0.1:3000' + path, {
             request(path, 200, token=token)
         state = json.loads(docker("inspect", application))[0]
         assert state["RestartCount"] == 0 and not state["State"]["OOMKilled"]
-        assert docker("exec", application, "cat", "/proc/1/comm").strip() == "node"
+        docker("exec", application, "node", "-e", r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+// Node can set its Linux thread name independently of the executable name.
+assert.equal(fs.realpathSync('/proc/1/exe'), process.execPath);
+assert.deepEqual(fs.readFileSync('/proc/1/cmdline', 'utf8').split('\0').filter(Boolean),
+                 ['node', 'dist/main']);
+""")
 
         # Existing deployments may mount a private .env file instead of passing
         # configuration as environment variables. Match its owner with --user;

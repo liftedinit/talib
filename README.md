@@ -59,7 +59,9 @@ directly as the non-root `node` user (UID/GID 1000). It contains the built clien
 and server's production dependencies; npm, Nest CLI and frontend build tools are
 not included. `APP_STATIC_ROOT` defaults to `/app/client/dist` and `APP_PORT` to
 `3000`. Supply secrets through environment variables or a read-only
-`/app/server/.env` mount readable by UID 1000. Server environment files are
+`/app/server/.env` mount readable by UID 1000. For a private file owned by a
+different non-root account, set the container's `user: UID:GID` to match its
+owner rather than widening file permissions. Server environment files are
 excluded from the build context; `client/.env` contains public build settings.
 
 The image supports a read-only root filesystem, dropped capabilities and

@@ -2,10 +2,12 @@
 """Exercise the built image with a disposable database and no external network."""
 
 import json
+import os
 import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -35,6 +37,7 @@ def main(image):
     password = secrets.token_urlsafe(24)
     created = []
     network_created = False
+    fixture = tempfile.TemporaryDirectory(prefix="talib-smoke-config-")
     version = json.loads(Path("server/package.json").read_text())["version"]
 
     try:
@@ -160,7 +163,49 @@ assert(fs.existsSync('/app/client/dist/index.html'));
         state = json.loads(docker("inspect", application))[0]
         assert state["RestartCount"] == 0 and not state["State"]["OOMKilled"]
         assert docker("exec", application, "cat", "/proc/1/comm").strip() == "node"
-        print("Runtime smoke passed: non-root/read-only operation, no build tools, CBOR, frontend, database, version, login/profile and scheduler authorization.")
+
+        # Existing deployments may mount a private .env file instead of passing
+        # configuration as environment variables. Match its owner with --user;
+        # there is no need to make credentials world-readable or use UID 0.
+        docker("rm", "--force", application)
+        created.remove(application)
+        uid = os.getuid() or 1000
+        gid = os.getgid() if os.getuid() else 1000
+        config = Path(fixture.name) / ".env"
+        config.write_text(
+            f"DATABASE_TYPE=postgres\nDATABASE_HOST={database}\nDATABASE_PORT=5432\n"
+            f"DATABASE_DATABASE=talib\nDATABASE_USERNAME=talib\nDATABASE_PASSWORD={password}\n"
+            f"ADMIN_USERNAME=smoke-admin\nADMIN_PASSWORD={password}\n"
+            f"JWT_SECRET={secrets.token_urlsafe(48)}\nAPP_DEBUG=false\n"
+        )
+        config.chmod(0o600)
+        if os.getuid() == 0:
+            os.chown(config, uid, gid)
+        created.append(application)
+        docker(
+            "run", "-d", "--name", application, "--network", network,
+            "--publish", "127.0.0.1::3000", "--read-only", "--user", f"{uid}:{gid}",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777",
+            "--memory", "768m", "--cpus", "1", "--pids-limit", "128",
+            "--mount", f"type=bind,src={config},dst=/app/server/.env,readonly", image,
+        )
+        port = json.loads(docker("inspect", application))[0]["NetworkSettings"]["Ports"]["3000/tcp"][0]["HostPort"]
+        base = f"http://127.0.0.1:{port}"
+        for _ in range(60):
+            try:
+                request("/api-json", 200)
+                break
+            except (OSError, AssertionError):
+                if not json.loads(docker("inspect", application))[0]["State"]["Running"]:
+                    raise RuntimeError("Mounted-config application exited")
+                time.sleep(1)
+        else:
+            raise RuntimeError("Mounted-config application did not become ready")
+        login = json.loads(request("/api/v1/auth/login", 200, method="POST", body={"username": "smoke-admin", "password": password}))
+        profile = json.loads(request("/api/v1/auth/profile", 200, token=login["access_token"]))
+        assert profile["username"] == "smoke-admin"
+        print("Runtime smoke passed: non-root/read-only operation, no build tools, CBOR, frontend, database, version, login/profile, scheduler authorization and private mounted configuration.")
     except Exception:
         if application in created:
             logs = docker("logs", "--tail", "80", application, check=False)
@@ -171,6 +216,7 @@ assert(fs.existsSync('/app/client/dist/index.html'));
             docker("rm", "--force", "--volumes", name, check=False)
         if network_created:
             docker("network", "rm", network, check=False)
+        fixture.cleanup()
 
 
 if __name__ == "__main__":

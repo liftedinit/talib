@@ -63,6 +63,8 @@ not included. `APP_STATIC_ROOT` defaults to `/app/client/dist` and `APP_PORT` to
 different non-root account, set the container's `user: UID:GID` to match its
 owner rather than widening file permissions. Server environment files are
 excluded from the build context; `client/.env` contains public build settings.
+The build applies available Alpine package updates on that base before testing
+and scanning the final image.
 
 The image supports a read-only root filesystem, dropped capabilities and
 `no-new-privileges`. CI exercises these restrictions against a disposable

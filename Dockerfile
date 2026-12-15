@@ -1,6 +1,9 @@
 # Node 26 breaks cbor 8.1.0 (through nofilter 3.1.0). Stay on the Node 24 LTS line.
 FROM node:24.24.0-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0 AS base
 
+# Apply Alpine security fixes published since the pinned Node image was built.
+RUN apk upgrade --no-cache
+
 FROM base AS build
 WORKDIR /app
 

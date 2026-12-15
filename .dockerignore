@@ -1,5 +1,8 @@
 **/node_modules
-**/server/.env
+**/.env
+**/.env.*
+# Only public Vite build settings belong in the build context.
+!client/.env
 **/dist
 reset.sh 
 build.txt 

@@ -1,47 +1,54 @@
-# Use Node.js 24 LTS as the base image. Node 26 is not usable yet: cbor 8.1.0
-# (through nofilter 3.1.0) encodes every value to a single byte there.
-FROM node:24-alpine
+# Node 26 breaks cbor 8.1.0 (through nofilter 3.1.0). Stay on the Node 24 LTS line.
+FROM node:24.24.0-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0 AS base
 
-# Set the working directory in the container to /app
+FROM base AS build
 WORKDIR /app
 
-# Copy package.json, package-lock.json and yarn.lock to the working directory
-COPY package*.json ./
-# Copy the rest of the application to the working directory
-COPY . .
+# The client has a public GitHub dependency; Git is needed only while building.
+RUN apk add --no-cache git \
+    && git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+COPY package.json package-lock.json ./
+COPY client/package.json ./client/package.json
+COPY server/package.json ./server/package.json
+RUN npm ci --no-audit --no-fund
 
-# Install the global npm dependencies 
-RUN npm install 
+COPY client ./client
+COPY server ./server
 
-WORKDIR /app/client
-RUN npm install 
-
-WORKDIR /app/server 
-RUN npm install 
-
-WORKDIR /app
-
-# Vite bakes VITE_* vars into the client bundle at build time. The default
-# matches client/.env so local `docker build` keeps working; CI overrides it
-# with the production neighborhood id via --build-arg. A real env var takes
-# precedence over the committed .env (see vite loadEnv).
+# Vite embeds this public setting in the client bundle. CI can override it.
 ARG VITE_MFX_NEIGHBORHOOD_ID=1
 ENV VITE_MFX_NEIGHBORHOOD_ID=${VITE_MFX_NEIGHBORHOOD_ID}
-
 RUN npm run build --workspaces
 
-# # Build the client application
-# WORKDIR /app/client
-# RUN yarn install
-# RUN yarn build
+FROM base AS production-deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY client/package.json ./client/package.json
+COPY server/package.json ./server/package.json
+RUN npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scripts --no-audit --no-fund \
+    && mkdir -p server/node_modules
 
-# # Build the server application
-# WORKDIR /app/server
-# RUN npm install
-# RUN npm run build
+FROM base AS runtime
 
-# Set the working directory back to /app
+# npm, Corepack and Yarn are build tools, not part of the running application.
+RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+    /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
+ENV NODE_ENV=production \
+    APP_ENV=production \
+    APP_STATIC_ROOT=/app/client/dist \
+    APP_PORT=3000
+
 WORKDIR /app/server
+COPY --from=production-deps /app/node_modules /app/node_modules
+COPY --from=production-deps /app/server/node_modules ./node_modules
+COPY --from=build /app/server/dist ./dist
+# Swagger reads the application version from this manifest at runtime.
+COPY server/package.json ./package.json
+COPY --from=build /app/client/dist /app/client/dist
 
-# Set the command to start the server application
-CMD [ "npm", "run", "start" ]
+# Keep application files root-owned so the runtime user cannot modify them.
+USER node
+EXPOSE 3000
+CMD ["node", "dist/main"]

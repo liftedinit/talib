@@ -54,6 +54,30 @@ Talib follows [semantic versioning](https://semver.org). The version is recorded
 
 Images are published to Docker Hub as `lifted/talib`:
 
+The runtime image uses a digest-pinned Node 24 base and runs the compiled server
+directly as the non-root `node` user (UID/GID 1000). It contains the built client
+and server's production dependencies; npm, Nest CLI and frontend build tools are
+not included. `APP_STATIC_ROOT` defaults to `/app/client/dist` and `APP_PORT` to
+`3000`. Supply secrets through environment variables or a read-only
+`/app/server/.env` mount readable by UID 1000. Server environment files are
+excluded from the build context; `client/.env` contains public build settings.
+
+The image supports a read-only root filesystem, dropped capabilities and
+`no-new-privileges`. CI exercises these restrictions against a disposable
+PostgreSQL database, checks frontend/API/login behavior and rejects fixable
+high/critical image findings before publishing. To run the same smoke test
+locally with Docker and Python 3:
+
+```bash
+docker build -t talib:runtime-test .
+python3 .github/scripts/smoke-image.py talib:runtime-test
+```
+
+The smoke test uses an isolated internal network and generated credentials;
+it does not connect to a chain or an existing database. Dependabot checks the
+Docker base weekly. Updating a pin requires rebuilding and testing a new image;
+published version tags are not rebuilt.
+
 | Tag | Published from | Meaning |
 |---|---|---|
 | `X.Y.Z` | tag `vX.Y.Z` | One specific release. Never moves. |

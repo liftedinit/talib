@@ -54,6 +54,40 @@ Talib follows [semantic versioning](https://semver.org). The version is recorded
 
 Images are published to Docker Hub as `lifted/talib`:
 
+The runtime image uses a digest-pinned Node 24 base and runs the compiled server
+directly as the non-root `node` user (UID/GID 1000). It contains the built client
+and server's production dependencies; npm, Nest CLI and frontend build tools are
+not included. `APP_ENV` defaults to `production`, `APP_STATIC_ROOT` to
+`/app/client/dist` and `APP_PORT` to `3000`. Explicit container environment
+variables take precedence over a mounted `.env`, which takes precedence over
+the image's non-secret `.env.defaults` file and application defaults. All three
+settings can be changed in the mounted file. Supply secrets through environment
+variables or a read-only
+`/app/server/.env` mount readable by UID 1000. For a private file owned by a
+different non-root account, set the container's `user: UID:GID` to match its
+owner rather than widening file permissions. Server environment files are
+excluded from the build context; `client/.env` contains public build settings.
+The build applies available Alpine package updates on that base before testing
+and scanning the final image.
+
+The image supports a read-only root filesystem, dropped capabilities and
+`no-new-privileges`. CI exercises these restrictions against a disposable
+PostgreSQL database, checks frontend/API/login behavior and rejects fixable
+high/critical image findings before publishing that exact tested image, without
+rebuilding it. The server enables Nest shutdown hooks for container stop signals.
+To run the same smoke test locally with Docker and Python 3:
+
+```bash
+docker build -t talib:runtime-test .
+python3 .github/scripts/smoke-image.py talib:runtime-test
+```
+
+The smoke test uses an isolated internal network and generated credentials;
+it does not connect to a chain or an existing database. Dependabot checks the
+Docker base weekly within Node 24; major updates wait for the CBOR dependency
+to support them. Updating a pin requires rebuilding and testing a new image;
+published version tags are not rebuilt.
+
 | Tag | Published from | Meaning |
 |---|---|---|
 | `X.Y.Z` | tag `vX.Y.Z` | One specific release. Never moves. |

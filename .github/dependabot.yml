@@ -10,3 +10,12 @@ updates:
     schedule:
       interval: "weekly"
     target-branch: "main"
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    target-branch: "main"
+    # cbor 8.1.0 is not compatible with Node 26; stay on the tested LTS line.
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]

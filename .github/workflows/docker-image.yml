@@ -28,6 +28,7 @@ jobs:
   build_and_push:
     name: Build image
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,18 +85,68 @@ jobs:
           flavor: latest=false
           tags: type=raw,value=${{ steps.plan.outputs.version }}
 
-      - name: Build and push
+      - name: Build runtime image
+        id: build
         if: steps.plan.outputs.build == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.plan.outputs.tags }}
+          load: true
+          tags: talib:runtime-test
           labels: ${{ steps.meta.outputs.labels }}
           # Vite bakes this into the client bundle. The fallback matches the
           # Dockerfile default.
           build-args: |
             VITE_MFX_NEIGHBORHOOD_ID=${{ vars.VITE_MFX_NEIGHBORHOOD_ID || '1' }}
+
+      - name: Test runtime image
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          python3 "$GITHUB_WORKSPACE/.github/scripts/smoke-image.py" talib:runtime-test
+
+      - name: Scan runtime image
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/talib-scan"
+          docker save talib:runtime-test --output "$RUNNER_TEMP/talib-scan/image.tar"
+          scan_status=0
+          docker run --rm \
+            --mount "type=bind,src=$RUNNER_TEMP/talib-scan,dst=/scan" \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --input /scan/image.tar --scanners vuln --severity HIGH,CRITICAL \
+            --ignore-unfixed --format json --output /scan/trivy.json --exit-code 1 \
+            || scan_status=$?
+          if [[ "$scan_status" != 0 && -s "$RUNNER_TEMP/talib-scan/trivy.json" ]]; then
+            docker run --rm \
+              --mount "type=bind,src=$RUNNER_TEMP/talib-scan,dst=/scan,readonly" \
+              aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+              convert --format table /scan/trivy.json || true
+          fi
+          exit "$scan_status"
+
+      - name: Save vulnerability report
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime-vulnerability-report
+          path: ${{ runner.temp }}/talib-scan/trivy.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      # Push the loaded image that passed the tests and scan; never rebuild it.
+      # PRs never publish; the existing release/tag plan remains authoritative.
+      - name: Publish tested image
+        if: steps.plan.outputs.build == 'true' && github.event_name != 'pull_request'
+        env:
+          IMAGE_TAGS: ${{ steps.plan.outputs.tags }}
+        run: |
+          image_id="$(docker image inspect --format '{{.Id}}' talib:runtime-test)"
+          while IFS= read -r tag; do
+            [[ -n "$tag" ]] || continue
+            docker tag "$image_id" "$tag"
+            docker push "$tag"
+          done <<< "$IMAGE_TAGS"
 
       # Reached when a release is run again: the version exists, so only make
       # sure the aliases it still owns point at it.

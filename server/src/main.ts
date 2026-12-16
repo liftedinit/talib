@@ -9,6 +9,7 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     bufferLogs: true,
   });
+  app.enableShutdownHooks();
   const appConfig: AppConfigService = app.get(AppConfigService);
 
   app.enableCors({

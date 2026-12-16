@@ -39,12 +39,12 @@ RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
     /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
-ENV NODE_ENV=production \
-    APP_ENV=production \
-    APP_STATIC_ROOT=/app/client/dist \
-    APP_PORT=3000
+ENV NODE_ENV=production
 
 WORKDIR /app/server
+# Nest loads these non-secret defaults after a deployment's mounted .env.
+# Docker ENV would override that file instead of supplying fallback values.
+RUN printf '%s\n' 'APP_ENV=production' 'APP_STATIC_ROOT=/app/client/dist' > .env.defaults
 COPY --from=production-deps /app/node_modules /app/node_modules
 COPY --from=production-deps /app/server/node_modules ./node_modules
 COPY --from=build /app/server/dist ./dist

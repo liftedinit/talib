@@ -37,7 +37,32 @@ def main(image):
     created = []
     network_created = False
     fixture = tempfile.TemporaryDirectory(prefix="talib-smoke-config-")
-    version = json.loads(Path("server/package.json").read_text())["version"]
+    repo = Path(__file__).resolve().parents[2]
+    version = json.loads((repo / "server/package.json").read_text())["version"]
+    app_port = 3000
+
+    def assert_config(env, port, static_root, overrides=()):
+        # Load the same configuration module as the server in a separate process.
+        # This checks resolved values, including APP_ENV's effect on debug logging.
+        docker("exec", *overrides, application, "node", "-e", r"""
+const assert = require('node:assert/strict');
+const {NestFactory} = require('@nestjs/core');
+const {AppConfigModule} = require('./dist/config/app/configuration.module');
+const {AppConfigService} = require('./dist/config/app/configuration.service');
+(async () => {
+  const app = await NestFactory.createApplicationContext(AppConfigModule, {logger: false});
+  const config = app.get(AppConfigService);
+  assert.deepEqual([config.env, config.port, config.staticRootPath, config.debug],
+                   JSON.parse(process.argv[1]));
+  await app.close();
+})().catch(error => { console.error(error); process.exitCode = 1; });
+""", json.dumps([env, port, static_root, env == "development"]))
+
+    def stop_application():
+        docker("stop", "--time", "10", application)
+        state = json.loads(docker("inspect", application))[0]["State"]
+        assert not state["Running"] and not state["OOMKilled"]
+        assert state["ExitCode"] in (0, 143), f"Unclean shutdown: {state['ExitCode']}"
 
     try:
         # Inspect nested dependency trees in the final image, not just its labels.
@@ -89,7 +114,8 @@ assert(fs.existsSync('/app/client/dist/index.html'));
             "--env", f"POSTGRES_PASSWORD={password}", POSTGRES,
         )
         for _ in range(60):
-            ready = docker("exec", database, "pg_isready", "-U", "talib", check=False)
+            ready = docker("exec", database, "pg_isready", "-h", "127.0.0.1",
+                           "-U", "talib", "-d", "talib", check=False)
             if ready.returncode == 0:
                 break
             time.sleep(1)
@@ -118,15 +144,15 @@ assert(fs.existsSync('/app/client/dist/index.html'));
             # giving either fixture access to an external network.
             result = docker(
                 "exec", application, "node", "-e", r"""
-const [path, method, headers, body] = JSON.parse(process.argv[1]);
-fetch('http://127.0.0.1:3000' + path, {
+const [port, path, method, headers, body] = JSON.parse(process.argv[1]);
+fetch('http://127.0.0.1:' + port + path, {
   method, headers, body: body === null ? undefined : JSON.stringify(body),
   signal: AbortSignal.timeout(10000)
 }).then(async response => {
   console.log(JSON.stringify({status: response.status,
     body: Buffer.from(await response.arrayBuffer()).toString('base64')}));
 }).catch(error => { console.error(error.message); process.exitCode = 1; });
-""", json.dumps([path, method, headers, body]), check=False,
+""", json.dumps([app_port, path, method, headers, body]), check=False,
             )
             if result.returncode:
                 raise OSError(f"Fixture HTTP request failed: {method} {path}")
@@ -147,6 +173,7 @@ fetch('http://127.0.0.1:3000' + path, {
             raise RuntimeError("Application did not become ready")
 
         assert document["info"]["version"] == version
+        assert_config("production", 3000, "/app/client/dist")
         html = request("/", 200).decode()
         script = re.search(r'src="(/assets/[^\"]+\.js)"', html)
         assert script, "Built frontend script missing"
@@ -180,7 +207,8 @@ assert.deepEqual(fs.readFileSync('/proc/1/cmdline', 'utf8').split('\0').filter(B
         # Existing deployments may mount a private .env file instead of passing
         # configuration as environment variables. Match its owner with --user;
         # there is no need to make credentials world-readable or use UID 0.
-        docker("rm", "--force", application)
+        stop_application()
+        docker("rm", application)
         created.remove(application)
         uid = os.getuid() or 1000
         gid = os.getgid() if os.getuid() else 1000
@@ -190,10 +218,17 @@ assert.deepEqual(fs.readFileSync('/proc/1/cmdline', 'utf8').split('\0').filter(B
             f"DATABASE_DATABASE=talib\nDATABASE_USERNAME=talib\nDATABASE_PASSWORD={password}\n"
             f"ADMIN_USERNAME=smoke-admin\nADMIN_PASSWORD={password}\n"
             f"JWT_SECRET={secrets.token_urlsafe(48)}\nAPP_DEBUG=false\n"
+            "APP_ENV=development\nAPP_PORT=3101\nAPP_STATIC_ROOT=/smoke-static\n"
         )
         config.chmod(0o600)
         if os.getuid() == 0:
             os.chown(config, uid, gid)
+        static_root = Path(fixture.name) / "static"
+        static_root.mkdir(mode=0o755)
+        static_page = "<html>Mounted static-root smoke fixture</html>"
+        (static_root / "index.html").write_text(static_page)
+        (static_root / "index.html").chmod(0o644)
+        app_port = 3101
         created.append(application)
         docker(
             "run", "-d", "--name", application, "--network", network,
@@ -201,7 +236,8 @@ assert.deepEqual(fs.readFileSync('/proc/1/cmdline', 'utf8').split('\0').filter(B
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777",
             "--memory", "768m", "--cpus", "1", "--pids-limit", "128",
-            "--mount", f"type=bind,src={config},dst=/app/server/.env,readonly", image,
+            "--mount", f"type=bind,src={config},dst=/app/server/.env,readonly",
+            "--mount", f"type=bind,src={static_root},dst=/smoke-static,readonly", image,
         )
         for _ in range(60):
             try:
@@ -213,10 +249,17 @@ assert.deepEqual(fs.readFileSync('/proc/1/cmdline', 'utf8').split('\0').filter(B
                 time.sleep(1)
         else:
             raise RuntimeError("Mounted-config application did not become ready")
+        assert_config("development", 3101, "/smoke-static")
+        assert request("/", 200).decode() == static_page
+        assert_config("production", 3202, "/app/client/dist", overrides=(
+            "--env", "APP_ENV=production", "--env", "APP_PORT=3202",
+            "--env", "APP_STATIC_ROOT=/app/client/dist",
+        ))
         login = json.loads(request("/api/v1/auth/login", 200, method="POST", body={"username": "smoke-admin", "password": password}))
         profile = json.loads(request("/api/v1/auth/profile", 200, token=login["access_token"]))
         assert profile["username"] == "smoke-admin"
-        print("Runtime smoke passed: non-root/read-only operation, no build tools, CBOR, frontend, database, version, login/profile, scheduler authorization and private mounted configuration.")
+        stop_application()
+        print("Runtime smoke passed: non-root/read-only operation, no build tools, CBOR, frontend, database, version, login/profile, scheduler authorization, configuration precedence/custom port/static root and clean SIGTERM shutdown.")
     except Exception:
         if application in created:
             logs = docker("logs", "--tail", "80", application, check=False)

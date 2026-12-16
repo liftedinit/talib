@@ -23,6 +23,9 @@ const validationSchema = Joi.object({
 @Module({
   imports: [
     ConfigModule.forRoot({
+      // The runtime image supplies non-secret defaults. A mounted .env wins;
+      // explicitly supplied process environment variables take precedence over both.
+      envFilePath: [".env", ".env.defaults"],
       load: [configuration],
       expandVariables: true,
       validationSchema,
